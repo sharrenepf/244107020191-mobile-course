@@ -1,6 +1,6 @@
 # Pemrograman Mobile
 
-## Praktikum Week 7 - Clean Architecture
+## Praktikum Week 14 - Deployment dan Monitoring
 
 ## Identitas
 
@@ -9,10 +9,6 @@
 | **Nama** | *Sharren Elvaretta Pratamadya Fianto* |
 | **NIM** | *244107020191* |
 | **Kelas** | *TI 3G* |
-| **Praktikum 1: Audit Layer Project Lama** | campus_notify |
-| **Praktikum 2: Domain dan Data per Fitur** | campus_notify |
-| **Praktikum 3: Presentation, DI, dan Verifikasi** | campus_notify |
-| **Tugas Praktikum / Industry Challenge** | Pertemuan 7 |
 
 ---
 
