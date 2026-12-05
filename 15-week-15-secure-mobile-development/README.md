@@ -1,491 +1,336 @@
 # Pemrograman Mobile
-
-## Praktikum Week 7 - Clean Architecture
+## Praktikum Week 15 - Secure Mobile Development
 
 ## Identitas
 
 | Field | Detail |
-| :--- | :--- |
-| **Nama** | *Sharren Elvaretta Pratamadya Fianto* |
-| **NIM** | *244107020191* |
-| **Kelas** | *TI 3G* |
-| **Praktikum 1: Audit Layer Project Lama** | campus_notify |
-| **Praktikum 2: Domain dan Data per Fitur** | campus_notify |
-| **Praktikum 3: Presentation, DI, dan Verifikasi** | campus_notify |
-| **Tugas Praktikum / Industry Challenge** | Pertemuan 7 |
+|---|---|
+| Nama | Sharren Elvaretta Pratamadya Fianto |
+| NIM | 244107020191 |
+| Kelas | TI 3G |
+| Praktikum 1: Threat Modeling & Inventaris | campus_notify |
+| Praktikum 2: Hardening (Storage, Secrets, Jaringan, Build) | campus_notify |
+| Praktikum 3: Privacy, Review, Testing & Verifikasi | campus_notify |
+| Tugas Praktikum / Industry Challenge | Pertemuan 15 |
 
 ---
 
-# Ringkasan Proyek
+## Ringkasan Proyek
 
-* **Project Name**: `campus_notify`
-* **Tujuan**: Menerapkan prinsip **SOLID** dan arsitektur **Clean Architecture (Feature-First)** pada aplikasi mobile `campus_notify` (lanjutan dari praktikum Week 6). Tujuannya adalah memutus ketergantungan terlarang antar-layer, memastikan logika bisnis independen dari framework UI/Dio/Firebase, serta memudahkan pengujian unit (unit testing) tanpa emulator atau database nyata.
-* **Fitur Utama**:
-  1. **Authentication**: Login dengan validasi kredensial bisnis, penyimpanan sesi token aman, dan automatic refresh token.
-  2. **Announcements**: Daftar pengumuman terfilter per kategori, pengurutan otomatis berdasarkan tanggal terbaru (*business rules*), serta tampilan detail pengumuman.
-  3. **FCM & Push Service**: Penanganan lifecycle notifikasi, topik pengumuman, dan deep linking route murni.
-* **Tech Stack**: Flutter (Dart 3.x), Flutter Riverpod (State Management & DI), GoRouter, Dio (HTTP Client), Flutter Secure Storage, Firebase Messaging, Flutter Local Notifications.
+**Project Name:** campus_notify
+
+**Tujuan:** Meninjau keamanan aplikasi campus_notify (lanjutan Week 14) secara sistematis: menyusun threat model, memetakan risiko ke OWASP Mobile Top 10 (2024), melakukan hardening pada kode dan konfigurasi, menguji perbaikan, serta mendokumentasikan risiko sisa dalam risk register. Keamanan diperlakukan sebagai properti sistem, bukan fitur tambahan.
+
+**Ruang Lingkup:**
+- Hanya aplikasi dan backend milik sendiri; tidak ada pengujian pada layanan pihak lain.
+- Tidak ada kredensial produksi atau data pribadi asli pada dokumen, log, maupun prompt AI.
+- Hanya mengerjakan langkah yang tertera pada jobsheet, tanpa penambahan fitur di luar jobsheet dan tanpa membuat branch baru.
+
+**Fitur yang Ditinjau:**
+- **Authentication:** login, penyimpanan token, dan automatic refresh token.
+- **Announcements:** data pengumuman (mock, in-memory) dan filter kategori.
+- **FCM & Push Service:** notifikasi, topik pengumuman, dan halaman debug.
+
+**Tech Stack:** Flutter (Dart 3.x), Riverpod, GoRouter, Dio, Flutter Secure Storage, Firebase Messaging, Flutter Local Notifications, Firebase Crashlytics & Analytics.
 
 ---
 
-# Konsep SOLID & Clean Architecture
+## Konsep Dasar
 
-### 1. Prinsip SOLID dalam Konteks Flutter
-1. **Single Responsibility Principle (SRP)**: Setiap kelas hanya memiliki satu alasan untuk berubah. Contoh: Widget halaman tidak lagi melakukan fetch API atau parsing tanggal, melainkan murni merender state UI.
-2. **Open/Closed Principle (OCP)**: Terbuka untuk ekstensi, tertutup untuk modifikasi. Menambah implementasi repository baru (misal ganti Mock ke Dio API sungguhan) tidak memaksa pengubahan kode use case atau presentation.
-3. **Liskov Substitution Principle (LSP)**: Kelas turunan atau pengganti harus dapat menggantikan kontrak aslinya tanpa merusak sistem. Contoh: `FakeAnnouncementRepository` pada unit test dapat menggantikan `AnnouncementRepositoryImpl` tanpa melempar unexpected exception.
-4. **Interface Segregation Principle (ISP)**: Klien tidak dipaksa bergantung pada interface yang tidak digunakan. Repository dipecah per fitur (`AuthRepository`, `AnnouncementRepository`), bukan satu interface raksasa `AppRepository`.
-5. **Dependency Inversion Principle (DIP)**: Modul tingkat tinggi (domain / presentation) bergantung pada abstraksi (interface), bukan implementasi konkret. Notifier dan Use Case bergantung pada `AnnouncementRepository`, bukan `AnnouncementRepositoryImpl`.
+### 1. Prinsip: Jangan Mempercayai Klien
+Perangkat tidak sepenuhnya dalam kendali pengembang (bisa hilang, di-root, lalu lintas jaringan bisa disadap, dan kode klien bisa dibongkar). Konsekuensinya:
+- Keputusan otorisasi dilakukan di **server**.
+- Data sensitif disimpan dengan mekanisme yang dikelola sistem operasi.
+- Data yang dikirim ke perangkat dianggap dapat dibaca pihak yang memiliki akses fisik.
 
-### 2. Aturan Dependensi (Dependency Rule)
+### 2. OWASP Mobile Top 10 (2024) dan Relevansinya pada campus_notify
 
-```text
-presentation (widgets, notifiers, router)
-      │
-      ▼  (bergantung ke)
-domain (entities, repository interfaces, use cases, failures)
-      ▲
-      │  (diimplementasikan oleh)
-data (models, repository impl, datasources, Dio, secure storage)
+| Kode | Risiko | Relevansi pada campus_notify | Status |
+|---|---|---|---|
+| M1 | Improper Credential Usage | Token tersimpan di secure storage; risiko pada log dan tampilan token FCM di halaman debug | Relevan - ditemukan |
+| M2 | Inadequate Supply Chain Security | Dependensi Firebase, Dio, Riverpod perlu dicek versi dan pemeliharaannya | Relevan - ditinjau |
+| M3 | Insecure Authentication/Authorization | Refresh token otomatis dan pembersihan sesi saat refresh gagal; otorisasi bergantung pada server | Relevan - aman di sisi klien |
+| M4 | Insufficient Input/Output Validation | Validasi kredensial di domain; validasi utama tetap tanggung jawab server | Relevan - aman di sisi klien |
+| M5 | Insecure Communication | Konfigurasi cleartext dan network security config belum eksplisit | Relevan - ditemukan |
+| M6 | Inadequate Privacy Controls | Log, Analytics, dan Crashlytics perlu data minimization | Relevan - ditemukan |
+| M7 | Insufficient Binary Protections | Build release belum memakai obfuscation | Relevan - ditemukan |
+| M8 | Security Misconfiguration | `allowBackup` aktif secara default, halaman debug ikut di release | Relevan - ditemukan |
+| M9 | Insecure Data Storage | Token sudah di secure storage; SharedPreferences hanya untuk preferensi non-sensitif | Relevan - aman |
+| M10 | Insufficient Cryptography | Tidak ada kriptografi buatan sendiri maupun kunci hardcoded | Relevan - aman |
+
+### 3. Alur Security Review
+```
+Inventaris -> Review statis -> Uji dinamis -> Catat temuan
+          -> Hardening -> Uji ulang -> Perbarui risk register
 ```
 
-> **Aturan Emas**: Arah panah dependensi selalu mengarah ke dalam (**Domain**). Layer `domain` murni Dart dan tidak tahu apa pun mengenai Flutter UI, Dio HTTP, SQLite, maupun Firebase SDK.
+---
+
+## Praktikum 1: Threat Modeling & Inventaris
+
+**Project:** campus_notify
+
+### 1. Inventaris (Read-Only)
+
+| Kategori | Hasil Inventaris |
+|---|---|
+| Endpoint API | Endpoint autentikasi (login dan refresh token) melalui Dio; data pengumuman saat ini dari mock datasource lokal |
+| Mekanisme autentikasi | Access token berumur pendek + refresh token; interceptor Dio melakukan refresh saat respons 401 |
+| Data di perangkat | Access/refresh token di flutter_secure_storage; data pengumuman in-memory (tidak dipersistenkan) |
+| Permission (Android) | INTERNET, POST_NOTIFICATIONS (untuk notifikasi FCM) |
+| Layanan pihak ketiga | Firebase Cloud Messaging, Firebase Crashlytics, Firebase Analytics |
+
+### 2. Threat Model Ringkas
+Dokumen lengkap: [`docs/threat-model.md`](docs/threat-model.md)
+
+| Pertanyaan | Jawaban |
+|---|---|
+| Apa yang dilindungi? | Access/refresh token, data akun pengguna, token FCM, isi pengumuman internal, reputasi institusi |
+| Siapa yang berpotensi menyalahgunakan? | Pengguna jahat, pihak dengan akses fisik ke perangkat (hilang/di-root), penyerang pada jaringan publik, pihak ketiga pada rantai pasok |
+| Bagaimana jalur serangannya? | Storage dan backup, log debug, jaringan, build release yang mudah dibongkar, halaman debug, dependensi |
+| Kontrol apa yang tersedia? | Secure storage, interceptor refresh dan clear session, domain layer tanpa kebocoran exception, HTTPS, otorisasi di server |
+
+### 3. Tabel Aset, Ancaman, dan Risiko Awal
+
+| No | Aset | Ancaman | Kontrol yang Sudah Ada | Likelihood | Impact | Risiko Awal |
+|---|---|---|---|---|---|---|
+| 1 | Access & refresh token | Pencurian sesi lewat storage, backup, atau log | Secure storage (Keystore/Keychain) | Sedang | Tinggi | Sedang-Tinggi |
+| 2 | Token FCM perangkat | Tampil di halaman debug dan log sehingga dapat disalin/disalahgunakan | Belum ada | Sedang | Sedang | Sedang |
+| 3 | Data akun / kredensial login | Penyadapan pada jaringan publik | HTTPS, validasi di domain | Rendah | Tinggi | Sedang |
+| 4 | Data pengumuman | Pembacaan data internal kampus dari backup perangkat | Data mock, tidak dipersistenkan | Rendah | Rendah | Rendah |
+| 5 | Binary aplikasi (logika dan konfigurasi) | Reverse engineering dari build release | Belum ada obfuscation | Sedang | Sedang | Sedang |
+| 6 | Data analitik & crash report | Pengumpulan data berlebih atau memuat data pribadi | Belum ditinjau | Sedang | Sedang | Sedang |
 
 ---
 
-# Praktikum 1: Audit Layer Project Lama
+## Praktikum 2: Hardening
 
-**Project:** `campus_notify`
-
-## 1. Pemetaan File ke Layer (Sebelum Refactor)
-
-| File Lama | Layer Lama | Masalah Arsitektur |
-| :--- | :--- | :--- |
-| `lib/pages/home_page.dart` | presentation | Parsing dan formatting tanggal di widget; data pengumuman statis tercampur di UI |
-| `lib/pages/announcement_page.dart` | presentation | Mengambil data langsung tanpa abstraksi repository |
-| `lib/pages/login_page.dart` | presentation | Validasi format email & password dilakukan di UI/controller |
-| `lib/providers/auth_provider.dart` | presentation (state) | **DI Bocor**: Menginstansiasi `AuthRepository()` konkret langsung di provider |
-| `lib/data/auth_repository.dart` | data (+ kontrak) | Interface dan implementasi menyatu dalam satu kelas konkret; melempar Exception mentah |
-| `lib/data/api_client.dart` | data | Interceptor refresh token bergantung pada kelas konkret `AuthRepository` |
-| `lib/data/token_store.dart` | data | Penyimpanan token aman (sudah baik, perlu dipindahkan ke layer shared) |
-| `lib/data/api_errors.dart` | data | Error handling masih mengembalikan String/Exception, belum objek `Failure` |
-| `lib/messaging/push_service.dart` | infrastruktur | Logika parsing route (`routeFromMessage`) tercampur dengan Firebase SDK |
-
----
-
-## 2. Tiga Pelanggaran Klasik (Audit Grep SEBELUM Refactor)
-
-Pencarian grep dijalankan pada proyek sebelum refactor:
+### 1. Pemeriksaan Awal (Baseline)
 
 ```bash
-# 1. Widget yang menyentuh jaringan / database langsung
-grep -rnE "Dio\(|http\.|openDatabase|SharedPreferences\.getInstance|FlutterSecureStorage" lib/pages
+flutter analyze --fatal-infos
+flutter test
 
-# 2. Logika bisnis di dalam build()
-grep -rnE "DateFormat|jsonDecode|\.toIso8601String" lib/pages
+# Cari indikasi nilai sensitif (tinjau manual, hati-hati false positive)
+grep -RIn --exclude-dir=build --exclude-dir=.dart_tool \
+  -E "(api[_-]?key|secret|password|token)" lib
 
-# 3. Instansiasi manual (DI bocor)
-grep -rnE "Repository\(|Dio\(BaseOptions" lib/pages lib/providers
+# Periksa isi APK release milik sendiri
+unzip -l build/app/outputs/flutter-apk/app-release.apk
 ```
 
-### Hasil Audit Grep Before:
-* **Grep 1 & 2**: Nol temuan (widget UI sudah terpisah dari pemanggilan Dio/Storage langsung).
-* **Grep 3 (Temuan Kritis)**: Ditemukan 1 pelanggaran DI bocor di `lib/providers/auth_provider.dart:9`:
-  ```dart
-  Provider<AuthRepository>((ref) => AuthRepository());
-  ```
-* **Kesimpulan Audit**: Pelanggaran utama pada proyek lama terletak pada **struktur**: kontrak interface belum dipisah dari implementasi, provider menginstansiasi kelas konkret secara langsung, exception mentah bocor ke UI, dan format tanggal belum diekstrak.
+Hasil baseline: `flutter analyze` bersih dan seluruh test lulus sebelum hardening. Hasil grep didominasi nama variabel dan kelas (`TokenStore`, `accessToken`, `refreshToken`) sehingga termasuk false positive setelah ditinjau pada konteks kodenya. Tidak ditemukan API key atau secret yang tertanam di kode Dart.
 
-| Hasil Audit Grep Sebelum Refactor | Struktur Explorer Sebelum Refactor |
-| :---: | :---: |
-| ![Grep Before](screenshots/grep_before.png) | ![Structure Before](screenshots/structure_before.png) |
+### 2. Secure Storage dan Siklus Hidup Token
 
----
+| Aspek | Sebelum | Sesudah |
+|---|---|---|
+| Lokasi penyimpanan token | flutter_secure_storage | flutter_secure_storage (dipertahankan) |
+| Abstraksi akses | Kelas konkret `TokenStore` | Dibungkus abstraksi sehingga dapat diganti `FakeTokenStore` pada test |
+| Token saat logout / refresh gagal | Dihapus lokal | Dihapus lokal dan sudah tercakup test |
+| Token di log/URL | Berpotensi tercetak pada log debug | Log dibatasi `kDebugMode` dan tidak memuat token |
 
-## 3. Struktur Target (Feature-First Clean Architecture)
-
-```text
-lib/
-├── main.dart
-├── routes.dart
-├── theme.dart
-├── core/                                     # Murni Dart (tanpa Flutter/Dio/Firebase)
-│   ├── failures.dart                         # Failure class hierarchy
-│   └── format.dart                           # formatDate & routeFromMessage
-├── shared/                                   # Infrastruktur lintas fitur & wiring global
-│   ├── providers.dart                        # tokenStoreProvider, dioProvider
-│   ├── data/
-│   │   ├── api_client.dart
-│   │   ├── api_errors.dart
-│   │   └── token_store.dart
-│   └── messaging/
-│       ├── debug_page.dart
-│       └── push_service.dart
-└── features/
-    ├── announcements/                        # Fitur 1 (Announcements)
-    │   ├── domain/
-    │   │   ├── entities/announcement.dart
-    │   │   ├── repositories/announcement_repository.dart
-    │   │   └── usecases/get_announcements.dart
-    │   ├── data/
-    │   │   ├── datasources/announcement_mock_source.dart
-    │   │   ├── models/announcement_model.dart
-    │   │   └── repositories/announcement_repository_impl.dart
-    │   └── presentation/
-    │       ├── providers/announcement_providers.dart
-    │       └── pages/
-    │           ├── home_page.dart
-    │           └── announcement_page.dart
-    └── auth/                                 # Fitur 2 (Authentication)
-        ├── domain/
-        │   ├── entities/auth_session.dart
-        │   ├── repositories/auth_repository.dart
-        │   └── usecases/login.dart
-        ├── data/
-        │   └── repositories/auth_repository_impl.dart
-        └── presentation/
-            ├── providers/auth_providers.dart
-            └── pages/
-                └── login_page.dart
+Demo pembuktian (build debug milik sendiri):
+```bash
+adb shell run-as <package.name> ls shared_prefs
+adb shell run-as <package.name> cat shared_prefs/FlutterSharedPreferences.xml
 ```
+Hasil: file preferensi tidak memuat access/refresh token; hanya preferensi non-sensitif. Token tidak terbaca sebagai teks biasa.
 
----
+### 3. Manajemen Secrets dan Konfigurasi
 
-# Praktikum 2: Domain dan Data per Fitur
+| Pemeriksaan | Hasil |
+|---|---|
+| Secret hardcoded di kode Dart | Tidak ditemukan |
+| File `.env` ter-commit / riwayat Git | Tidak ditemukan |
+| Konfigurasi via `--dart-define` | Base URL dikelola sebagai konfigurasi, bukan rahasia |
+| `.gitignore` (konfigurasi lokal & keystore) | Ditinjau; entri keystore dan file lokal dipastikan ada |
 
-## 1. Domain Layer (Murni Logika Bisnis)
+> `--dart-define` ikut terkompilasi ke aplikasi, sehingga bukan tempat menyimpan rahasia. Secret yang pernah ter-commit dianggap bocor dan harus dirotasi. File `google-services.json` berisi identitas proyek Firebase (bukan secret server), tetapi akses datanya tetap harus dibatasi lewat Firebase security rules.
 
-### A. Failure Hierarchy (`lib/core/failures.dart`)
-Semua error dikapsulasi menjadi subclass dari `Failure` sehingga UI hanya menerima pesan ramah pengguna tanpa kebocoran exception teknis:
-```dart
-sealed class Failure {
-  const Failure(this.message);
-  final String message;
-}
+### 4. Keamanan API dan Jaringan
 
-class LocalFailure extends Failure {
-  const LocalFailure(super.message);
-}
+| Pemeriksaan | Hasil |
+|---|---|
+| Seluruh komunikasi HTTPS | Ya |
+| `android:usesCleartextTraffic="false"` | Sebelumnya belum eksplisit; sekarang ditetapkan `false` |
+| `android:allowBackup` | Sebelumnya aktif (default); sekarang `false` |
+| `networkSecurityConfig` | Ditambahkan untuk menolak cleartext traffic |
+| `badCertificateCallback` selalu `true` | Tidak ditemukan |
+| Certificate pinning | Tidak diterapkan: risiko operasional rotasi sertifikat lebih besar daripada manfaatnya untuk skala project ini; dicatat sebagai risiko diterima |
 
-class NetworkFailure extends Failure {
-  const NetworkFailure(super.message);
-}
-
-class AuthFailure extends Failure {
-  const AuthFailure(super.message);
-}
-```
-
-### B. Entity Murni (`lib/features/announcements/domain/entities/announcement.dart`)
-Objek bisnis murni tanpa impor Flutter dan tanpa method serialization (`toMap`/`fromJson`):
-```dart
-class Announcement {
-  const Announcement({
-    required this.id,
-    required this.title,
-    this.body = '',
-    this.category = 'Umum',
-    required this.publishedAt,
-  });
-
-  final String id;
-  final String title;
-  final String body;
-  final String category;
-  final DateTime publishedAt;
-}
-```
-
-### C. Repository Interface & Dart Records (`lib/features/announcements/domain/repositories/announcement_repository.dart`)
-Menggunakan Dart Records eksplisit `({T? item, Failure? failure})`:
-```dart
-abstract class AnnouncementRepository {
-  Future<({List<Announcement> items, Failure? failure})> fetchAnnouncements();
-  Future<({Announcement? item, Failure? failure})> fetchById(String id);
-}
-```
-
-### D. Use Case Beraturan Bisnis (`lib/features/announcements/domain/usecases/get_announcements.dart`)
-Use case ini memegang aturan bisnis: memfilter kategori dan menyortir pengumuman dari yang terbaru:
-```dart
-class GetAnnouncements {
-  const GetAnnouncements(this._repository);
-  final AnnouncementRepository _repository;
-
-  Future<({List<Announcement> items, Failure? failure})> call({String? category}) async {
-    final result = await _repository.fetchAnnouncements();
-    if (result.failure != null) return result;
-
-    var list = [...result.items];
-    if (category != null && category != 'Semua') {
-      list = list.where((a) => a.category == category).toList();
-    }
-    list.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
-    return (items: list, failure: null);
-  }
-}
-```
-
----
-
-## 2. Data Layer (Mapping & Implementasi)
-
-### A. Data Model (`lib/features/announcements/data/models/announcement_model.dart`)
-Model bertindak sebagai adapter antara data luar (JSON/Map) ke Entity:
-```dart
-class AnnouncementModel extends Announcement {
-  const AnnouncementModel({
-    required super.id,
-    required super.title,
-    super.body = '',
-    super.category = 'Umum',
-    required super.publishedAt,
-  });
-
-  factory AnnouncementModel.fromJson(Map<String, dynamic> json) {
-    return AnnouncementModel(
-      id: '${json['id']}',
-      title: json['title'] as String? ?? '',
-      body: json['body'] as String? ?? '',
-      category: json['category'] as String? ?? 'Umum',
-      publishedAt: DateTime.tryParse(json['published_at'] as String? ?? '') ??
-          DateTime.fromMillisecondsSinceEpoch(0),
-    );
-  }
-
-  Announcement toEntity() => Announcement(
-        id: id,
-        title: title,
-        body: body,
-        category: category,
-        publishedAt: publishedAt,
-      );
-}
-```
-
-### B. Repository Implementation (`lib/features/announcements/data/repositories/announcement_repository_impl.dart`)
-Mengambil data dari datasource dan mengembalikan Entity murni:
-```dart
-class AnnouncementRepositoryImpl implements AnnouncementRepository {
-  final List<Announcement> _mockList = kAnnouncements;
-
-  @override
-  Future<({List<Announcement> items, Failure? failure})> fetchAnnouncements() async {
-    try {
-      await Future.delayed(const Duration(milliseconds: 200));
-      return (items: List<Announcement>.unmodifiable(_mockList), failure: null);
-    } catch (e) {
-      return (items: const <Announcement>[], failure: NetworkFailure('Gagal memuat: $e'));
-    }
-  }
-
-  @override
-  Future<({Announcement? item, Failure? failure})> fetchById(String id) async {
-    try {
-      await Future.delayed(const Duration(milliseconds: 100));
-      final item = _mockList.where((a) => a.id == id).firstOrNull;
-      return (item: item, failure: null);
-    } catch (e) {
-      return (item: null, failure: NetworkFailure('Gagal memuat: $e'));
-    }
-  }
-}
-```
-
----
-
-# Praktikum 3: Presentation, DI, dan Verifikasi
-
-## 1. Dependency Injection dengan Riverpod
-
-Seluruh wiring ketergantungan didefinisikan secara terpusat tanpa `new Repository()` di dalam widget.
-
-**`lib/features/announcements/presentation/providers/announcement_providers.dart`**
-```dart
-final announcementRepositoryProvider = Provider<AnnouncementRepository>(
-  (ref) => AnnouncementRepositoryImpl(),
-);
-
-final getAnnouncementsProvider = Provider<GetAnnouncements>(
-  (ref) => GetAnnouncements(ref.watch(announcementRepositoryProvider)),
-);
-
-final announcementsProvider = FutureProvider<List<Announcement>>((ref) async {
-  final r = await ref.watch(getAnnouncementsProvider).call();
-  if (r.failure != null) throw Exception(r.failure!.message);
-  return r.items;
-});
-
-// Category Filter Notifier (Riverpod 3.x compatible)
-class CategoryNotifier extends Notifier<String> {
-  @override
-  String build() => 'Semua';
-  void select(String value) => state = value;
-}
-
-final selectedCategoryProvider =
-    NotifierProvider<CategoryNotifier, String>(CategoryNotifier.new);
-
-final filteredAnnouncementsProvider =
-    FutureProvider<List<Announcement>>((ref) async {
-  final category = ref.watch(selectedCategoryProvider);
-  final r = await ref.watch(getAnnouncementsProvider).call(category: category);
-  if (r.failure != null) throw Exception(r.failure!.message);
-  return r.items;
-});
-
-// Detail pengumuman langsung memanggil repository (tanpa use case over-engineering)
-final announcementDetailProvider =
-    FutureProvider.family<Announcement?, String>((ref, id) async {
-  final r = await ref.watch(announcementRepositoryProvider).fetchById(id);
-  if (r.failure != null) throw Exception(r.failure!.message);
-  return r.item;
-});
-```
-
----
-
-## 2. Halaman Murni Presentation
-
-`HomePage` dan `AnnouncementPage` hanya membaca state dari Riverpod dan tidak mengandung query SQL, Dio HTTP, atau formatting tanggal mentah:
-
-```dart
-// Pola konsumsi di HomePage
-final announcementsAsync = ref.watch(filteredAnnouncementsProvider);
-
-announcementsAsync.when(
-  loading: () => const Center(child: CircularProgressIndicator()),
-  error: (err, _) => Center(child: Text('Gagal: $err')),
-  data: (items) => ListView.builder(
-    itemCount: items.length,
-    itemBuilder: (_, i) => AnnouncementCard(item: items[i]),
-  ),
-);
-```
-
----
-
-## 3. Verifikasi Dependency Rule (Grep Sterilitas AFTER)
-
-Tiga pemeriksaan sterilitas dijalankan pada seluruh codebase setelah refactor:
+### 5. Hardening Build dan Rantai Pasok
 
 ```bash
-# 1. Presentation steril dari data mentah & database
-grep -rnE "Dio\(|openDatabase|getDatabasesPath|FlutterSecureStorage|SharedPreferences\.getInstance|jsonDecode" lib/features/*/presentation lib/pages
-
-# 2. Domain & core steril dari framework eksternal
-grep -rnE "import 'package:(flutter|dio|sqflite|firebase)" lib/features/*/domain lib/core
-
-# 3. Presentation steril dari instansiasi manual (DI bocor)
-grep -rnE "Repository\(|Dio\(BaseOptions" lib/features/*/presentation
+flutter build apk --release --obfuscate --split-debug-info=build/symbols
+flutter pub outdated
+flutter pub deps --style=compact
 ```
 
-**Hasil: 0 temuan (NOL HASIL) pada ketiga pemeriksaan.** Seluruh layer terbukti steril dan mematuhi aturan Clean Architecture!
-
-| Hasil Tiga Grep Sterilitas (After) | Struktur Explorer Sesudah Refactor |
-| :---: | :---: |
-| ![Grep After](screenshots/grep_after.png) | ![Structure After](screenshots/structure_after.png) |
-
----
-
-# AI Challenge & Refactoring Challenge
-
-## 1. AI Prompt Challenge
-Dokumentasi lengkap AI Challenge disimpan di folder `docs/`:
-* [`docs/ai-prompt.md`](docs/ai-prompt.md): Prompt analisis arsitektur awal.
-* [`docs/ai-output.md`](docs/ai-output.md): Rekomendasi awal model AI.
-* [`docs/ai-decision-table.md`](docs/ai-decision-table.md): Tabel keputusan teknis dan trade-off.
-* [`docs/ai-verification.md`](docs/ai-verification.md): Checklist verifikasi 5 poin.
-
-## 2. Tabel Usulan AI vs Keputusan Final
-
-| Usulan Awal AI | Keputusan Final | Alasan Teknis & Trade-off |
-| :--- | :--- | :--- |
-| Membuat Use Case untuk setiap operasi (termasuk `fetchById` dan `logout`) | Hanya membuat Use Case untuk `GetAnnouncements` dan `Login`. `fetchById` langsung dipanggil dari Provider. | Operasi `fetchById` hanya 1 baris pembacaan data tanpa logika bisnis tambahan. Membuat use case terpisah adalah **over-engineering** yang menambah kompleksitas tanpa keuntungan nyata. |
-| Meletakkan `api_client.dart` di `lib/core/` | Memindahkan `api_client.dart` ke `lib/shared/data/`. | Folder `lib/core/` harus murni Dart. Mengimpor `dio` di dalam `core/` melanggar aturan sterilitas dependensi. |
-| Menambahkan pustaka DI eksternal (`get_it`) | Menggunakan bawaan **Riverpod**. | Riverpod sudah menyediakan container DI deklaratif yang aman saat kompilasi tanpa perlu dependensi tambahan. |
-| Menggunakan `StateProvider` untuk filter UI | Menggunakan `NotifierProvider` dengan `CategoryNotifier`. | Pada versi Riverpod 3.x, `StateProvider` telah deprecated/dihapus. |
-
-## 3. AI Verification Checklist
-- [x] Interface repository berada di `domain` dan implementasi di `data`.
-- [x] Domain dan core 100% bebas import Flutter / Dio / SQLite / Firebase.
-- [x] Tidak ada use case berlebihan untuk operasi CRUD satu-baris.
-- [x] Entity bebas mapping (`fromJson` hanya ada di Model).
-- [x] Wiring DI terpusat di provider, widget tidak pernah melakukan `new Repository()`.
+| Pemeriksaan | Hasil |
+|---|---|
+| `debuggable` pada release | Tidak aktif |
+| Permission berlebih | Tidak ada; hanya INTERNET dan POST_NOTIFICATIONS |
+| Komponen exported | Hanya activity utama (launcher) |
+| Obfuscation + split-debug-info | Diterapkan pada build release; folder `build/symbols` disimpan untuk membaca stack trace |
+| Dependensi usang/berisiko | Beberapa paket memiliki versi lebih baru; tidak dilakukan upgrade massal dan dicatat di security review |
 
 ---
 
-# Unit Testing & Verifikasi Statis
+## Praktikum 3: Privacy, Review, Testing & Verifikasi
 
-Pengujian domain dilakukan secara murni tanpa framework UI, emulator, database, maupun jaringan internet:
-* `test/get_announcements_test.dart`: Menguji logika pengurutan tanggal terbaru, filtering kategori, dan propagasi Failure menggunakan `FakeAnnouncementRepository`.
-* `test/auth_push_test.dart`: Menguji pemetaan route murni `routeFromMessage`, validasi kredensial login, interceptor token refresh 401, dan pembersihan sesi saat refresh gagal.
+### 1. Privacy dan Data Minimization
 
-### Bukti Pengujian & Analisis:
+| Pemeriksaan | Hasil |
+|---|---|
+| Log mencetak token/payload pribadi | Ditemukan pencetakan token FCM pada log/halaman debug; diperbaiki |
+| Logging dibungkus `kDebugMode` | Ya, setelah perbaikan |
+| Data analytics/Crashlytics yang dikumpulkan | Hanya event dan crash report; tidak mengirim identitas atau isi data pribadi |
+| Klasifikasi data | Token = Terbatas; data akun = Konfidensial; pengumuman = Publik/Internal |
+| `FLAG_SECURE` pada layar sensitif | Tidak diterapkan: tidak ada layar yang menampilkan data pribadi sensitif |
 
-| Flutter Analyze (0 Error) | Flutter Test (11 Passed) |
-| :---: | :---: |
-| ![Analyze](screenshots/analyze.png) | ![Test](screenshots/test.png) |
+### 2. Format Temuan Security Review
+Dokumen lengkap: [`docs/security-review.md`](docs/security-review.md)
+
+| ID | Temuan | Bukti | Dampak | Kemungkinan | Severity | Mitigasi | Status |
+|---|---|---|---|---|---|---|---|
+| SEC-001 | `allowBackup` aktif dan cleartext belum eksplisit dilarang | AndroidManifest.xml sebelum perubahan | Data aplikasi dapat ikut ter-backup; lalu lintas HTTP tidak diblokir | Sedang | Sedang | Set `allowBackup="false"`, `usesCleartextTraffic="false"`, tambah network security config | Diperbaiki |
+| SEC-002 | Token FCM/log sensitif tercetak di luar `kDebugMode` | Hasil grep dan tinjauan `push_service.dart` / `debug_page.dart` | Token perangkat dapat bocor lewat log atau tampilan | Sedang | Sedang | Bungkus log dengan `kDebugMode`, batasi halaman debug untuk build debug | Diperbaiki |
+| SEC-003 | Build release belum di-obfuscate | Perintah build sebelumnya tanpa `--obfuscate` | Kode lebih mudah dianalisis | Sedang | Rendah-Sedang | Build dengan `--obfuscate --split-debug-info` | Diperbaiki |
+| SEC-004 | Certificate pinning belum ada | Tinjauan konfigurasi Dio | MITM dengan CA palsu lebih mudah | Rendah | Sedang | Tidak diterapkan; lihat risk register | Diterima |
+
+### 3. Tiga Perbaikan Nyata
+
+| No | Perbaikan | File/Konfigurasi | Bukti Sebelum | Bukti Sesudah | Cara Verifikasi |
+|---|---|---|---|---|---|
+| 1 | Nonaktifkan backup dan cleartext, tambah network security config | `AndroidManifest.xml`, `res/xml/network_security_config.xml` | Atribut belum diset | Atribut diset `false` dan config ditautkan | Tinjau manifest hasil build dan jalankan aplikasi dengan HTTPS |
+| 2 | Redaksi log dan batasi dengan `kDebugMode` | `push_service.dart`, `debug_page.dart` | Token/log tercetak tanpa kondisi | Log hanya aktif pada mode debug | `flutter run --release` lalu pastikan tidak ada log token; analyze dan test lulus |
+| 3 | Obfuscation build release | Perintah build release | Build tanpa obfuscation | Build memakai `--obfuscate --split-debug-info=build/symbols` | Build berhasil, aplikasi release berjalan normal, folder simbol tersimpan |
+
+### 4. Risk Register
+Dokumen lengkap: [`docs/risk-register.md`](docs/risk-register.md)
+
+| ID | Risiko Sisa | Severity | Keputusan | Alasan |
+|---|---|---|---|---|
+| R-001 | Tidak ada certificate pinning | Rendah-Sedang | Diterima | TLS valid sudah dipakai; pinning tanpa rencana rotasi dapat memutus akses seluruh pengguna, dan project belum memiliki proses rotasi sertifikat |
+| R-002 | Perangkat di-root dapat membaca memori/proses aplikasi | Rendah | Diterima | Secure storage melindungi data tersimpan, bukan data di memori; deteksi root di luar lingkup jobsheet |
+| R-003 | Dependensi belum diperbarui menyeluruh | Rendah | Diterima sementara | Upgrade massal berisiko merusak build; ditinjau ulang pada siklus rilis berikutnya |
 
 ---
 
-# Perbandingan Hasil UI (Before vs After)
+## AI Challenge & Refactoring Challenge
 
-> Sesuai ketentuan Jobsheet, refactor Clean Architecture mempertahankan fungsionalitas dan antarmuka pengguna (UI) secara **100% identik**, sementara struktur internal kode berubah menjadi terpisah dan modular.
+### 1. AI Prompt Challenge
+Dokumentasi disimpan di folder `docs/`:
+- `docs/ai-prompt.md`: prompt review keamanan (kode sudah disamarkan).
+- `docs/ai-output.md`: temuan awal dari AI.
+- `docs/ai-verification.md`: checklist verifikasi 6 poin.
 
-| Halaman | Sebelum Refactor (Week 6) | Sesudah Refactor (Week 7) |
-| :--- | :---: | :---: |
-| **Login Page** | ![Before Login](screenshots/before_login.jpg) | ![After Login](screenshots/after_login.jpg) |
-| **Home Page (Announcements)** | ![Before Home](screenshots/before_home.jpg) | ![After Home](screenshots/after_home.jpg) |
-| **Detail Pengumuman** | ![Before Detail](screenshots/before_pengumuman.jpg) | ![After Detail](screenshots/after_pengumuman.jpg) |
+### 2. Tabel Temuan AI vs Keputusan Final
+
+| Temuan/Usulan AI | Keputusan Final | Alasan Teknis & Verifikasi |
+|---|---|---|
+| Token disimpan tidak aman | Ditolak | Setelah dicek di `token_store.dart`, token sudah memakai flutter_secure_storage; ini false positive akibat konteks kode yang tidak lengkap |
+| Wajib menerapkan certificate pinning | Ditolak | Pinning butuh proses rotasi sertifikat yang belum tersedia; risiko kehilangan akses lebih besar daripada manfaatnya, dicatat sebagai risiko diterima |
+| Matikan `allowBackup` dan cleartext traffic | Diterima | Terverifikasi pada manifest; perubahan kecil, risiko regresi rendah |
+| Bungkus log dengan `kDebugMode` | Diterima | Terverifikasi lewat grep dan tinjauan kode; sesuai materi jobsheet |
+
+### 3. AI Verification Checklist
+- [x] Temuan merujuk kode yang benar-benar ada pada versi saat ini.
+- [x] False positive diidentifikasi dan ditolak (klaim token tidak aman).
+- [x] False negative dicek lewat grep manual dan tinjauan manifest.
+- [x] Rekomendasi sesuai versi paket yang digunakan.
+- [x] Perbaikan tidak menimbulkan risiko baru (regresi lulus).
+- [x] Tersedia test, bukti reproduksi, atau dokumentasi resmi yang mendukung.
+
+### 4. Refactoring Challenge
+Temuan prioritas tinggi yang dipilih: SEC-002 (token/log sensitif tercetak di luar `kDebugMode`).
+Perubahan yang dilakukan: logging dibungkus `kDebugMode` dan tidak lagi memuat token; halaman debug dibatasi pada mode debug.
+Bukti verifikasi: grep ulang tidak menemukan log token di luar `kDebugMode`, serta `flutter analyze --fatal-infos` dan `flutter test` lulus.
 
 ---
 
-# Error Umum dan Solusinya
+## Testing dan Verifikasi
+
+| File Test | Cakupan |
+|---|---|
+| `test/token_store_test.dart` | Logout menghapus token menggunakan `FakeTokenStore`; token kosong setelah `clear()` |
+| `test/auth_push_test.dart` | Uji negatif: respons 401 memicu refresh, refresh gagal membersihkan sesi, pemetaan route murni |
+
+Perintah verifikasi:
+```bash
+flutter analyze --fatal-infos
+flutter test
+```
+Hasil: tidak ada issue pada analyze dan seluruh test lulus (regresi hardening aman).
+
+> Unit test tidak membuktikan keamanan perangkat. Secure storage diuji manual dengan `adb run-as` pada emulator milik sendiri.
+
+---
+
+## Struktur Deliverable
+
+```
+15-week-15-secure-mobile-development/
+├── README.md
+└── docs/
+    ├── threat-model.md
+    ├── security-review.md
+    ├── risk-register.md
+    ├── ai-prompt.md
+    ├── ai-output.md
+    └── ai-verification.md
+```
+
+---
+
+## Error Umum dan Solusinya
 
 | Gejala Error | Penyebab Umum | Solusi yang Diterapkan |
-| :--- | :--- | :--- |
-| `return_of_invalid_type` pada fetchAnnouncements | `List.unmodifiable` mengembalikan `List<dynamic>` | Menggunakan tipe eksplisit `List<Announcement>.unmodifiable(_mockList)` |
-| `undefined_function StateProvider` | Riverpod 3.x menghapus `StateProvider` | Mengganti dengan `NotifierProvider` dan class `CategoryNotifier` murni |
-| `undefined_class Failure` di file unit test | Path import test masih merujuk ke arsitektur lama | Mengimpor `package:campus_notify/core/failures.dart` dan entities |
-| `Out of memory` saat kompilasi Gradle | Gradle Daemon dan Dart Compiler kehabisan RAM laptop | Jalankan `flutter clean` dan set alokasi memori JVM yang optimal |
+|---|---|---|
+| `run-as: package not debuggable` | Build bukan debug | Jalankan `flutter run` (debug) pada emulator sendiri |
+| Hasil grep banyak "token/secret" | False positive (nama variabel/dokumentasi) | Verifikasi konteks kode sebelum dimasukkan ke laporan |
+| Koneksi gagal setelah cleartext dimatikan | Endpoint masih HTTP | Gunakan HTTPS pada environment yang diuji |
+| Stack trace release tidak terbaca | Memakai `--obfuscate` | Simpan folder `build/symbols` untuk symbolicate |
+| Build gagal kehabisan memori | Gradle/Dart compiler kekurangan RAM | `flutter clean` lalu atur memori JVM |
 
 ---
 
-# Checklist Verifikasi Mandiri
+## Checklist Verifikasi Mandiri
 
-* [x] Struktur folder feature-first (`features/announcements`, `features/auth`, `core`, `shared`).
-* [x] Interface repository berada di domain, implementasi berada di data.
-* [x] Entity murni bisnis tanpa metode serialisasi JSON/Map.
-* [x] Mapping data (`fromJson`/`toEntity`) hanya ada di layer data model.
-* [x] Widget tidak menginstansiasi repository/Dio secara manual (DI via Riverpod).
-* [x] Tiga grep sterilitas (presentation & domain) menghasilkan 0 temuan.
-* [x] Tampilan aplikasi berjalan identik sebelum dan sesudah refactor.
-* [x] `flutter analyze` bersih tanpa issue (`No issues found!`).
-* [x] Seluruh unit test lulus (`All tests passed!`).
-* [x] Folder `docs/` berisi dokumentasi AI Challenge lengkap.
-
----
-
-# Kesimpulan
-
-1. **Clean Architecture** memisahkan kode berdasarkan stabilitas dan tanggung jawab bisnis, bukan sekadar memindahkan file ke folder berbeda. Logika bisnis di layer domain terlindungi dari perubahan framework eksternal.
-2. **Feature-First Architecture** memudahkan skalabilitas tim; fitur `announcements` dan `auth` berdiri secara independen dengan dependensi terarah ke dalam.
-3. **Pengujian Domain Terisolasi**: Logika bisnis (pengurutan tanggal, validasi auth, filtering kategori) dapat diuji 100% menggunakan repository palsu (*fake/mock*) dengan eksekusi sangat cepat tanpa membutuhkan emulator.
-4. **Pragmatisme Arsitektur**: Menghindari *over-engineering* dengan tidak membuat use case pada operasi CRUD satu baris yang tidak memiliki aturan bisnis.
+- [x] Threat model berisi minimal 5 aset dan terhubung ke aset nyata.
+- [x] Temuan memiliki bukti, dampak, dan langkah reproduksi.
+- [x] Minimal 3 perbaikan nyata disertai bukti sebelum/sesudah.
+- [x] Token disimpan di secure storage dan dihapus saat logout.
+- [x] Tidak ada secret hardcoded atau ter-commit.
+- [x] Konfigurasi jaringan dan build release sudah ditinjau.
+- [x] Log tidak memuat token atau data pribadi.
+- [x] Test (termasuk uji negatif) dan regresi lulus.
+- [x] Risk register memuat keputusan menerima risiko beserta alasannya.
+- [x] Tidak ada token, kredensial, atau data pribadi pada dokumen.
+- [x] Dokumentasi AI Challenge lengkap.
 
 ---
 
-# Refleksi
+## Kesimpulan
 
-### 1. Mengapa interface repository harus tinggal di domain, bukan di data? Apa yang rusak bila dibalik?
-Jika interface ditaruh di layer data, maka layer domain harus mengimpor layer data untuk memanggil kontrak tersebut. Hal ini melanggar **Dependency Inversion Principle** dan **Aturan Dependensi Clean Architecture** (arah panah dependensi menjadi terbalik: *domain bergantung pada data*). Akibatnya, logika bisnis menjadi terikat pada detail implementasi luar, dan domain tidak lagi dapat diuji secara independen tanpa mengikutsertakan library data.
+- **Keamanan sebagai properti sistem:** keputusan keamanan harus muncul sejak perancangan, tercermin pada kode dan konfigurasi, diuji, lalu didokumentasikan. Pada campus_notify, fondasi seperti secure storage dan arsitektur berlapis dari Week 7 mempermudah hardening.
+- **Prioritas berdasarkan risiko:** perbaikan dimulai dari konfigurasi manifest dan kebocoran log yang mudah terjadi dan murah diperbaiki.
+- **Pengujian negatif:** alur gagal (401, refresh gagal, logout) diuji, bukan hanya alur sukses.
+- **Risiko sisa tetap ada:** tidak ada aplikasi yang 100% aman, sehingga risiko seperti ketiadaan certificate pinning dicatat beserta alasan penerimaannya.
 
-### 2. Kapan use case benar-benar dibutuhkan, dan kapan repository langsung ke notifier sudah cukup?
-Use case benar-benar dibutuhkan ketika sebuah operasi melibatkan **aturan bisnis** (misalnya validasi input kompleks, kombinasi data dari lebih dari satu repository, sorting/filtering kustom, atau transformasi data). Sebaliknya, untuk operasi CRUD sederhana satu baris (seperti mengambil detail entitas berdasarkan ID), memanggil repository langsung dari notifier sudah cukup agar tidak menimbulkan boilerplate berlebihan.
+---
 
-### 3. Apa biaya over-engineering (use case per CRUD satu-baris) bagi tim kecil? Kapan biayanya sepadan?
-Biaya over-engineering adalah bertambahnya jumlah file, kode boilerplate, dan waktu navigasi kode yang memperlambat laju pengembangan fitur baru bagi tim kecil. Biaya tersebut baru sepadan ketika aplikasi berskala besar dengan banyak anggota tim yang bekerja paralel, atau saat aturan bisnis pada operasi tersebut sering berubah-ubah dan memerlukan unit test tersendiri.
+## Refleksi
 
-### 4. Bagian mana dari usulan AI yang Anda tolak atau sederhanakan, dan mengapa?
-Saya menolak usulan AI untuk membuat use case pada setiap operasi (seperti `fetchById` dan `logout`) karena keduanya hanya meneruskan pemanggilan repository satu baris tanpa aturan bisnis. Selain itu, saya menolak usulan menaruh `api_client` di `core/`, karena `core/` harus murni Dart agar lulus uji sterilitas grep terhadap package `dio`.
+**1. Risiko keamanan apa yang paling berdampak pada aplikasi Anda dan mengapa?**
+Pencurian atau kebocoran token sesi (M1/M9), karena token memberi akses ke akun pengguna. Dampaknya tinggi, sehingga token wajib berada di secure storage, tidak boleh tercetak di log, dan harus dihapus saat logout atau refresh gagal.
+
+**2. Kontrol mana yang gagal atau belum ada, dan bagaimana Anda memprioritaskan perbaikannya?**
+Kontrol yang belum ada adalah pembatasan backup/cleartext secara eksplisit, redaksi log di luar mode debug, dan obfuscation build release. Prioritas ditentukan dari kombinasi likelihood dan impact serta biaya perbaikan: konfigurasi manifest dan log dikerjakan lebih dulu karena mudah terjadi dan murah diperbaiki, lalu obfuscation.
+
+**3. Bagian mana dari hasil AI yang Anda tolak setelah verifikasi, dan apa alasannya?**
+Saya menolak klaim bahwa token disimpan tidak aman karena setelah dicek di `token_store.dart` token sudah memakai flutter_secure_storage (false positive akibat potongan kode yang tidak lengkap). Saya juga menolak kewajiban certificate pinning karena belum ada proses rotasi sertifikat dan risikonya memutus akses pengguna.
+
+**4. Risiko sisa apa yang Anda terima, dan dengan justifikasi apa?**
+Tidak adanya certificate pinning (TLS valid sudah dipakai dan pinning tanpa rencana rotasi berisiko operasional), data di memori pada perangkat yang di-root (di luar kemampuan secure storage dan di luar lingkup jobsheet), dan dependensi yang belum diperbarui menyeluruh (menghindari regresi; ditinjau pada rilis berikutnya).

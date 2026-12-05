@@ -9,6 +9,10 @@
 | **Nama** | *Sharren Elvaretta Pratamadya Fianto* |
 | **NIM** | *244107020191* |
 | **Kelas** | *TI 3G* |
+<<<<<<< Updated upstream
+=======
+
+>>>>>>> Stashed changes
 
 ---
 
